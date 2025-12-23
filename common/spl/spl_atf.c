@@ -15,9 +15,6 @@
 #include <errno.h>
 #include <spl.h>
 
-static struct bl2_to_bl31_params_mem bl31_params_mem;
-static struct bl31_params *bl2_to_bl31_params;
-
 /**
  * bl2_plat_get_bl31_params() - prepare params for bl31.
  *
@@ -31,10 +28,13 @@ static struct bl31_params *bl2_to_bl31_params;
  *
  * @return bl31 params structure pointer
  */
-static struct bl31_params *bl2_plat_get_bl31_params(struct spl_image_info *spl_image,
-						    uintptr_t bl32_entry,
-						    uintptr_t bl33_entry)
+
+struct bl31_params *bl2_plat_get_bl31_params(ulong bl32_entry,
+						     ulong bl33_entry,
+						     ulong fdt_addr)
 {
+	static struct bl2_to_bl31_params_mem bl31_params_mem;
+	struct bl31_params *bl2_to_bl31_params;
 	struct entry_point_info *bl32_ep_info;
 	struct entry_point_info *bl33_ep_info;
 
@@ -49,11 +49,9 @@ static struct bl31_params *bl2_plat_get_bl31_params(struct spl_image_info *spl_i
 	SET_PARAM_HEAD(bl2_to_bl31_params, ATF_PARAM_BL31, ATF_VERSION_1, 0);
 
 	/* Fill BL31 related information */
+	bl2_to_bl31_params->bl31_image_info = &bl31_params_mem.bl31_image_info;
 	SET_PARAM_HEAD(bl2_to_bl31_params->bl31_image_info,
 		       ATF_PARAM_IMAGE_BINARY, ATF_VERSION_1, 0);
-
-	if (bl32_entry == -1)
-		goto bl33_setup;
 
 	/* Fill BL32 related information */
 	bl2_to_bl31_params->bl32_ep_info = &bl31_params_mem.bl32_ep_info;
@@ -61,7 +59,9 @@ static struct bl31_params *bl2_plat_get_bl31_params(struct spl_image_info *spl_i
 	SET_PARAM_HEAD(bl32_ep_info, ATF_PARAM_EP, ATF_VERSION_1,
 		       ATF_EP_SECURE);
 
-	bl32_ep_info->pc = bl32_entry;
+	/* secure payload is optional, so set pc to 0 if absent */
+	bl32_ep_info->args.arg3 = fdt_addr;
+	bl32_ep_info->pc = bl32_entry ? bl32_entry : 0;
 	bl32_ep_info->spsr = SPSR_64(MODE_EL1, MODE_SP_ELX,
 				     DISABLE_ALL_EXECPTIONS);
 
@@ -69,7 +69,6 @@ static struct bl31_params *bl2_plat_get_bl31_params(struct spl_image_info *spl_i
 	SET_PARAM_HEAD(bl2_to_bl31_params->bl32_image_info,
 		       ATF_PARAM_IMAGE_BINARY, ATF_VERSION_1, 0);
 
-bl33_setup:
 	/* Fill BL33 related information */
 	bl2_to_bl31_params->bl33_ep_info = &bl31_params_mem.bl33_ep_info;
 	bl33_ep_info = &bl31_params_mem.bl33_ep_info;
@@ -81,18 +80,6 @@ bl33_setup:
 	bl33_ep_info->pc = bl33_entry;
 	bl33_ep_info->spsr = SPSR_64(MODE_EL2, MODE_SP_ELX,
 				     DISABLE_ALL_EXECPTIONS);
-
-	/*
-	 * Reference: arch/arm/lib/bootm.c
-	 * boot_jump_linux(bootm_headers_t *images, int flag)
-	 * {
-	 * 	......
-	 * 	armv8_switch_to_el2((u64)images->ft_addr, 0, 0, 0,
-	 * 			   images->ep, ES_TO_AARCH64);
-	 * }
-	 */
-	if (spl_image->next_stage == SPL_NEXT_STAGE_KERNEL)
-		bl33_ep_info->args.arg0 = (unsigned long)spl_image->fdt_addr;
 
 	bl2_to_bl31_params->bl33_image_info = &bl31_params_mem.bl33_image_info;
 	SET_PARAM_HEAD(bl2_to_bl31_params->bl33_image_info,
@@ -115,7 +102,7 @@ void bl31_entry(struct spl_image_info *spl_image,
 	struct bl31_params *bl31_params;
 	atf_entry_t  atf_entry = (atf_entry_t)bl31_entry;
 
-	bl31_params = bl2_plat_get_bl31_params(spl_image, bl32_entry, bl33_entry);
+	bl31_params = bl2_plat_get_bl31_params(bl32_entry, bl33_entry, fdt_addr);
 
 	atf_entry((void *)bl31_params, (void *)fdt_addr);
 }
